@@ -2,6 +2,7 @@ import customtkinter as ctk
 import socket
 import threading
 import json
+import struct
 import time
 
 # --- CONFIGURAÇÕES ---
@@ -34,20 +35,26 @@ class ClienteChat(ctk.CTk):
             return False
 
     def send_json(self, data):
+        """Ponto 1: Envio com Length-Prefixing."""
         try:
-            self.socket.sendall((json.dumps(data) + "\n").encode('utf-8'))
+            payload = json.dumps(data).encode('utf-8')
+            header = struct.pack('>I', len(payload))
+            self.socket.sendall(header + payload)
         except: pass
 
     def recv_json(self):
-        buffer = b""
+        """Ponto 1: Recepção com Length-Prefixing."""
         try:
-            while True:
-                chunk = self.socket.recv(1024)
+            header = self.socket.recv(4)
+            if not header: return None
+            size = struct.unpack('>I', header)[0]
+            
+            payload = b""
+            while len(payload) < size:
+                chunk = self.socket.recv(size - len(payload))
                 if not chunk: return None
-                buffer += chunk
-                if b"\n" in buffer:
-                    line, _ = buffer.split(b"\n", 1)
-                    return json.loads(line.decode('utf-8'))
+                payload += chunk
+            return json.loads(payload.decode('utf-8'))
         except: return None
 
     def clear(self):
@@ -145,12 +152,12 @@ class ClienteChat(ctk.CTk):
         self.exibir_msg(f"Você: {txt}", align="right")
         self.entry_msg.delete(0, "end")
 
-    def exibir_msg(self, texto, align="left"):
+    def exibir_msg(self, texto, align="left", lida=False):
         self.caixa_texto.configure(state="normal")
+        status = " [✔]" if lida and align == "right" else ""
         if align == "right":
-            # Simulação simples de alinhamento à direita
-            padding = " " * max(0, 70 - len(texto))
-            self.caixa_texto.insert("end", f"{padding}{texto}\n")
+            padding = " " * max(0, 70 - len(texto + status))
+            self.caixa_texto.insert("end", f"{padding}{texto}{status}\n")
         else:
             self.caixa_texto.insert("end", f"{texto}\n")
         self.caixa_texto.configure(state="disabled")
@@ -162,6 +169,9 @@ class ClienteChat(ctk.CTk):
         self.caixa_texto.configure(state="normal")
         self.caixa_texto.delete("1.0", "end")
         self.caixa_texto.configure(state="disabled")
+        
+        # Ponto 3: Marcar como lida ao abrir o chat
+        self.send_json({"acao": "MARCAR_LIDA", "de": nome})
         self.send_json({"acao": "PEDIR_HISTORICO", "com": nome})
         
         for n, btn in self.botoes_contatos.items():
@@ -178,12 +188,18 @@ class ClienteChat(ctk.CTk):
             elif acao == "NOVA_MSG":
                 de = res.get("de")
                 if de == self.destinatario:
+                    # Ponto 3: Marcar como lida se o chat estiver aberto
+                    self.send_json({"acao": "MARCAR_LIDA", "de": de})
                     self.after(0, lambda: self.exibir_msg(f"{de}: {res.get('texto')}", align="left"))
                 else:
                     self.after(0, lambda: self.notificar_msg(de))
             elif acao == "HISTORICO":
                 if res.get("com") == self.destinatario:
                     self.after(0, lambda: self.renderizar_historico(res.get("dados", [])))
+            elif acao == "LIDA_CONFIRMADA":
+                # Ponto 3: Atualizar UI quando o destinatário ler
+                if res.get("por") == self.destinatario:
+                    self.after(0, lambda: self.selecionar_contato(self.destinatario))
 
     def renderizar_contatos(self, lista):
         for widget in self.scroll_contatos.winfo_children():
@@ -210,11 +226,10 @@ class ClienteChat(ctk.CTk):
         for item in hist:
             de = item["de"]
             txt = item["msg"]
+            lida = item.get("lida", False)
             align = "right" if de == self.username else "left"
-            # Reutiliza exibir_msg mas sem o scroll em cada linha
-            padding = " " * max(0, 70 - len(f"{de}: {txt}")) if align == "right" else ""
             prefixo = "Você" if de == self.username else de
-            self.caixa_texto.insert("end", f"{padding}{prefixo}: {txt}\n")
+            self.exibir_msg(f"{prefixo}: {txt}", align=align, lida=lida)
         self.caixa_texto.configure(state="disabled")
         self.caixa_texto.see("end")
 
