@@ -3,11 +3,13 @@ import socket
 import threading
 import json
 import struct
+import ssl
 import time
 
 # --- CONFIGURAÇÕES ---
 HOST = "127.0.0.1"
 PORT = 5555
+CERT_FILE = "server.crt"
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -26,24 +28,34 @@ class ClienteChat(ctk.CTk):
         self.tela_login()
 
     def conectar(self):
+        """Ponto 2: Conexão Segura com SSL/TLS."""
         try:
             if not self.socket:
-                self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                # Cria contexto SSL
+                context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+                context.load_verify_locations(CERT_FILE)
+                # Desativa verificação de nome de host pois usamos 'localhost' com cert auto-assinado
+                context.check_hostname = False
+                
+                raw_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                self.socket = context.wrap_socket(raw_socket, server_hostname=HOST)
                 self.socket.connect((HOST, PORT))
             return True
-        except:
+        except Exception as e:
+            print(f"Erro ao conectar: {e}")
+            self.socket = None
             return False
 
     def send_json(self, data):
-        """Ponto 1: Envio com Length-Prefixing."""
         try:
             payload = json.dumps(data).encode('utf-8')
             header = struct.pack('>I', len(payload))
             self.socket.sendall(header + payload)
-        except: pass
+        except: 
+            self.desconectar_limpo("Erro ao enviar dados.")
 
     def recv_json(self):
-        """Ponto 1: Recepção com Length-Prefixing."""
+        """Ponto 1 & 3: Recepção com tratamento de erro e desconexão."""
         try:
             header = self.socket.recv(4)
             if not header: return None
@@ -55,7 +67,20 @@ class ClienteChat(ctk.CTk):
                 if not chunk: return None
                 payload += chunk
             return json.loads(payload.decode('utf-8'))
-        except: return None
+        except: 
+            return None
+
+    def desconectar_limpo(self, msg="Conexão perdida com o servidor."):
+        """Ponto 3: Fallback para a tela de login em caso de erro de rede."""
+        if self.socket:
+            try: self.socket.close()
+            except: pass
+        self.socket = None
+        self.after(0, lambda: self.voltar_ao_login(msg))
+
+    def voltar_ao_login(self, msg):
+        self.tela_login()
+        self.label_erro(msg)
 
     def clear(self):
         for widget in self.winfo_children():
@@ -85,7 +110,7 @@ class ClienteChat(ctk.CTk):
 
         def task():
             if not self.conectar():
-                self.after(0, lambda: self.label_erro("Servidor Offline"))
+                self.after(0, lambda: self.label_erro("Servidor Offline ou Erro SSL"))
                 return
             
             self.send_json({"acao": acao, "username": user, "password": senha})
@@ -102,7 +127,7 @@ class ClienteChat(ctk.CTk):
     def label_erro(self, msg):
         err = ctk.CTkLabel(self, text=msg, text_color="red")
         err.pack(pady=5)
-        self.after(2000, err.destroy)
+        self.after(3000, err.destroy)
 
     def tela_chat(self):
         self.clear()
@@ -170,7 +195,6 @@ class ClienteChat(ctk.CTk):
         self.caixa_texto.delete("1.0", "end")
         self.caixa_texto.configure(state="disabled")
         
-        # Ponto 3: Marcar como lida ao abrir o chat
         self.send_json({"acao": "MARCAR_LIDA", "de": nome})
         self.send_json({"acao": "PEDIR_HISTORICO", "com": nome})
         
@@ -180,7 +204,9 @@ class ClienteChat(ctk.CTk):
     def loop_recepcao(self):
         while True:
             res = self.recv_json()
-            if not res: break
+            if not res: 
+                self.desconectar_limpo()
+                break
             
             acao = res.get("acao")
             if acao == "LISTA_USUARIOS":
@@ -188,7 +214,6 @@ class ClienteChat(ctk.CTk):
             elif acao == "NOVA_MSG":
                 de = res.get("de")
                 if de == self.destinatario:
-                    # Ponto 3: Marcar como lida se o chat estiver aberto
                     self.send_json({"acao": "MARCAR_LIDA", "de": de})
                     self.after(0, lambda: self.exibir_msg(f"{de}: {res.get('texto')}", align="left"))
                 else:
@@ -197,7 +222,6 @@ class ClienteChat(ctk.CTk):
                 if res.get("com") == self.destinatario:
                     self.after(0, lambda: self.renderizar_historico(res.get("dados", [])))
             elif acao == "LIDA_CONFIRMADA":
-                # Ponto 3: Atualizar UI quando o destinatário ler
                 if res.get("por") == self.destinatario:
                     self.after(0, lambda: self.selecionar_contato(self.destinatario))
 

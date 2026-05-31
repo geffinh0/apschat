@@ -4,6 +4,7 @@ import sqlite3
 import bcrypt
 import json
 import struct
+import ssl
 import os
 from datetime import datetime
 
@@ -11,6 +12,8 @@ from datetime import datetime
 HOST = "127.0.0.1"
 PORT = 5555
 DB_FILE = "mensagens.db"
+CERT_FILE = "server.crt"
+KEY_FILE = "server.key"
 
 class APSDatabase:
     """Interface de persistência de dados do sistema de chat."""
@@ -20,7 +23,6 @@ class APSDatabase:
 
     def _connect(self):
         conn = sqlite3.connect(self.db_path)
-        # Ponto 4: Ativar modo WAL para concorrência
         conn.execute("PRAGMA journal_mode=WAL;")
         return conn
 
@@ -67,7 +69,6 @@ class APSDatabase:
             cursor = conn.cursor()
             cursor.execute("SELECT id, senha FROM usuarios WHERE username = ?", (username,))
             res = cursor.fetchone()
-            # Ponto 2: Verificação com bcrypt
             if res and bcrypt.checkpw(password.encode(), res[1]):
                 uid = res[0]
                 cursor.execute("UPDATE usuarios SET online = 1, ultimo_login = ? WHERE id = ?", 
@@ -90,10 +91,8 @@ class APSDatabase:
             conn.commit()
 
     def marcar_como_lida(self, de_nome, para_id):
-        """Ponto 3: Atualiza mensagens no banco como lidas."""
         with self._connect() as conn:
             cursor = conn.cursor()
-            # Pega o ID do remetente
             cursor.execute("SELECT id FROM usuarios WHERE username = ?", (de_nome,))
             res = cursor.fetchone()
             if not res: return
@@ -127,10 +126,11 @@ class APSDatabase:
             """, (u1_id, u2_id, u2_id, u1_id))
             return [{"de": r[0], "msg": r[1], "ts": r[2], "lida": bool(r[3])} for r in cursor.fetchall()]
 
-    def get_todos_usuarios(self, meu_id):
+    def get_todos_usuarios(self):
+        """Busca status de todos para broadcast."""
         with self._connect() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT username, online FROM usuarios WHERE id != ?", (meu_id,))
+            cursor.execute("SELECT username, online FROM usuarios")
             return [{"username": r[0], "online": bool(r[1])} for r in cursor.fetchall()]
 
 # --- LÓGICA DO SERVIDOR ---
@@ -140,17 +140,24 @@ conexoes_ativas = {} # {username: socket}
 lock = threading.Lock()
 
 def broadcast_lista_usuarios():
+    """Ponto 1: Broadcast otimizado sem travar o lock global durante I/O."""
+    # 1. Busca dados fora do loop e do lock de conexões
+    todos_usuarios = db.get_todos_usuarios()
+    
+    # 2. Faz uma cópia rápida das conexões segurando o lock por tempo mínimo
     with lock:
-        for username, sock in conexoes_ativas.items():
-            try:
-                uid = db.get_user_id(username)
-                lista = db.get_todos_usuarios(uid)
-                protocol_send(sock, {"acao": "LISTA_USUARIOS", "dados": lista})
-            except:
-                pass
+        clientes_snapshot = list(conexoes_ativas.items())
+    
+    # 3. Itera sobre a cópia fazendo o I/O de rede sem segurar o lock
+    for username, sock in clientes_snapshot:
+        try:
+            # Filtra para não enviar o próprio usuário na lista (opcional, mas limpo)
+            lista_filtrada = [u for u in todos_usuarios if u['username'] != username]
+            protocol_send(sock, {"acao": "LISTA_USUARIOS", "dados": lista_filtrada})
+        except:
+            pass
 
 def protocol_send(sock, data):
-    """Ponto 1: Envio com Length-Prefixing (4 bytes I)."""
     try:
         payload = json.dumps(data).encode('utf-8')
         header = struct.pack('>I', len(payload))
@@ -159,8 +166,10 @@ def protocol_send(sock, data):
         pass
 
 def protocol_recv(sock):
-    """Ponto 1: Recepção com Length-Prefixing."""
+    """Ponto 3: Socket timeout para evitar threads zumbis."""
     try:
+        # Define timeout para operações de leitura
+        sock.settimeout(30.0) 
         header = sock.recv(4)
         if not header: return None
         size = struct.unpack('>I', header)[0]
@@ -171,6 +180,9 @@ def protocol_recv(sock):
             if not chunk: return None
             payload += chunk
         return json.loads(payload.decode('utf-8'))
+    except socket.timeout:
+        print(f"[*] Timeout atingido em uma conexão.")
+        return None
     except:
         return None
 
@@ -193,7 +205,6 @@ def gerenciar_cliente(sock, addr):
                 continue
 
             if acao == "CADASTRO":
-                # Ponto 2: Hash com bcrypt
                 senha_hash = bcrypt.hashpw(senha_raw.encode(), bcrypt.gensalt())
                 if db.criar_usuario(user, senha_hash):
                     user_id = db.autenticar(user, senha_raw)
@@ -231,12 +242,14 @@ def gerenciar_cliente(sock, addr):
                 if para_id:
                     db.salvar_msg(user_id, para_id, texto)
                     with lock:
-                        if para in conexoes_ativas:
-                            protocol_send(conexoes_ativas[para], {
-                                "acao": "NOVA_MSG",
-                                "de": username,
-                                "texto": texto
-                            })
+                        dest_sock = conexoes_ativas.get(para)
+                    
+                    if dest_sock:
+                        protocol_send(dest_sock, {
+                            "acao": "NOVA_MSG",
+                            "de": username,
+                            "texto": texto
+                        })
             
             elif acao == "PEDIR_HISTORICO":
                 com = req.get("com")
@@ -246,15 +259,16 @@ def gerenciar_cliente(sock, addr):
                     protocol_send(sock, {"acao": "HISTORICO", "com": com, "dados": hist})
             
             elif acao == "MARCAR_LIDA":
-                # Ponto 3: Lógica de confirmação de leitura
                 remetente_nome = req.get("de")
                 db.marcar_como_lida(remetente_nome, user_id)
                 with lock:
-                    if remetente_nome in conexoes_ativas:
-                        protocol_send(conexoes_ativas[remetente_nome], {
-                            "acao": "LIDA_CONFIRMADA",
-                            "por": username
-                        })
+                    rem_sock = conexoes_ativas.get(remetente_nome)
+                
+                if rem_sock:
+                    protocol_send(rem_sock, {
+                        "acao": "LIDA_CONFIRMADA",
+                        "por": username
+                    })
 
     except Exception as e:
         print(f"[!] Erro com {username}: {e}")
@@ -268,15 +282,27 @@ def gerenciar_cliente(sock, addr):
         sock.close()
 
 def iniciar_servidor():
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind((HOST, PORT))
-    server.listen(100)
-    print(f"--- Servidor APS Ativo em {HOST}:{PORT} ---")
+    # Ponto 2: Wrapper SSL/TLS
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.load_cert_chain(certfile=CERT_FILE, keyfile=KEY_FILE)
+
+    raw_server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    raw_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    raw_server.bind((HOST, PORT))
+    raw_server.listen(100)
+    
+    print(f"--- Servidor APS Seguro (TLS) em {HOST}:{PORT} ---")
 
     while True:
-        sock, addr = server.accept()
-        threading.Thread(target=gerenciar_cliente, args=(sock, addr), daemon=True).start()
+        try:
+            client_sock, addr = raw_server.accept()
+            # Envolve o socket com SSL
+            secure_sock = context.wrap_socket(client_sock, server_side=True)
+            threading.Thread(target=gerenciar_cliente, args=(secure_sock, addr), daemon=True).start()
+        except ssl.SSLError as e:
+            print(f"[!] Erro SSL na conexão: {e}")
+        except Exception as e:
+            print(f"[!] Erro ao aceitar conexão: {e}")
 
 if __name__ == "__main__":
     iniciar_servidor()
