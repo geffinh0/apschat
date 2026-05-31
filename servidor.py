@@ -3,26 +3,26 @@ import threading
 import sqlite3
 import hashlib
 import json
-import ssl
 import os
 from datetime import datetime
 
-# --- CONFIGURAÇÕES ---
+# --- CONFIGURAÇÕES DO SISTEMA ---
 HOST = "127.0.0.1"
 PORT = 5555
-DB_NAME = "mensagens.db"
-SALT = "aps_chat_2024_secure_!"
+DB_FILE = "mensagens.db"
+SALT_KEY = "aps_2024_secure_key"
 
-class DatabaseManager:
-    def __init__(self, db_name):
-        self.db_name = db_name
-        self._init_db()
+class APSDatabase:
+    """Interface de persistência de dados do sistema de chat."""
+    def __init__(self, db_path):
+        self.db_path = db_path
+        self._setup_tables()
 
-    def _get_conn(self):
-        return sqlite3.connect(self.db_name)
+    def _connect(self):
+        return sqlite3.connect(self.db_path)
 
-    def _init_db(self):
-        with self._get_conn() as conn:
+    def _setup_tables(self):
+        with self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS usuarios (
@@ -40,17 +40,16 @@ class DatabaseManager:
                     remetente_id INTEGER NOT NULL,
                     destinatario_id INTEGER NOT NULL,
                     conteudo TEXT NOT NULL,
-                    status TEXT DEFAULT 'enviada',
-                    enviada_em TEXT DEFAULT CURRENT_TIMESTAMP,
+                    timestamp TEXT DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (remetente_id) REFERENCES usuarios(id),
                     FOREIGN KEY (destinatario_id) REFERENCES usuarios(id)
                 )
             ''')
             conn.commit()
 
-    def cadastrar_usuario(self, username, senha_hash):
+    def criar_usuario(self, username, senha_hash):
         try:
-            with self._get_conn() as conn:
+            with self._connect() as conn:
                 cursor = conn.cursor()
                 cursor.execute("INSERT INTO usuarios (username, senha) VALUES (?, ?)", (username, senha_hash))
                 conn.commit()
@@ -58,66 +57,75 @@ class DatabaseManager:
         except sqlite3.IntegrityError:
             return False
 
-    def login_usuario(self, username, senha_hash):
-        with self._get_conn() as conn:
+    def autenticar(self, username, senha_hash):
+        with self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT id FROM usuarios WHERE username = ? AND senha = ?", (username, senha_hash))
-            user = cursor.fetchone()
-            if user:
+            res = cursor.fetchone()
+            if res:
+                uid = res[0]
                 cursor.execute("UPDATE usuarios SET online = 1, ultimo_login = ? WHERE id = ?", 
-                               (datetime.now().isoformat(), user[0]))
+                               (datetime.now().isoformat(), uid))
                 conn.commit()
-                return user[0]
+                return uid
             return None
 
-    def logout_usuario(self, user_id):
-        with self._get_conn() as conn:
+    def deslogar(self, user_id):
+        with self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute("UPDATE usuarios SET online = 0 WHERE id = ?", (user_id,))
             conn.commit()
 
-    def buscar_usuario_por_nome(self, username):
-        with self._get_conn() as conn:
+    def salvar_msg(self, de_id, para_id, texto):
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("INSERT INTO mensagens (remetente_id, destinatario_id, conteudo) VALUES (?, ?, ?)", 
+                           (de_id, para_id, texto))
+            conn.commit()
+
+    def get_user_id(self, username):
+        with self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT id FROM usuarios WHERE username = ?", (username,))
             res = cursor.fetchone()
             return res[0] if res else None
 
-    def salvar_mensagem(self, rem_id, dest_id, msg):
-        with self._get_conn() as conn:
+    def get_historico(self, u1_id, u2_id):
+        with self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO mensagens (remetente_id, destinatario_id, conteudo)
-                VALUES (?, ?, ?)
-            """, (rem_id, dest_id, msg))
-            conn.commit()
-
-    def recuperar_historico(self, user1_id, user2_id, limit=50):
-        with self._get_conn() as conn:
-            cursor = conn.cursor()
-            cursor.execute("""
-                SELECT u1.username, u2.username, m.conteudo, m.enviada_em 
+                SELECT u1.username, m.conteudo, m.timestamp 
                 FROM mensagens m
                 JOIN usuarios u1 ON m.remetente_id = u1.id
-                JOIN usuarios u2 ON m.destinatario_id = u2.id
                 WHERE (m.remetente_id = ? AND m.destinatario_id = ?)
                    OR (m.remetente_id = ? AND m.destinatario_id = ?)
-                ORDER BY m.enviada_em ASC LIMIT ?
-            """, (user1_id, user2_id, user2_id, user1_id, limit))
-            return cursor.fetchall()
+                ORDER BY m.timestamp ASC
+            """, (u1_id, u2_id, u2_id, u1_id))
+            return [{"de": r[0], "msg": r[1], "ts": r[2]} for r in cursor.fetchall()]
 
-    def listar_usuarios(self, exceto_id):
-        with self._get_conn() as conn:
+    def get_todos_usuarios(self, meu_id):
+        with self._connect() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT username, online FROM usuarios WHERE id != ?", (exceto_id,))
-            return [{"nome": row[0], "online": bool(row[1])} for row in cursor.fetchall()]
+            cursor.execute("SELECT username, online FROM usuarios WHERE id != ?", (meu_id,))
+            return [{"username": r[0], "online": bool(r[1])} for r in cursor.fetchall()]
 
-db = DatabaseManager(DB_NAME)
-clientes_online = {} # {username: (socket, user_id)}
-lock_clientes = threading.Lock()
+# --- LÓGICA DO SERVIDOR ---
 
-def hash_senha(senha):
-    return hashlib.sha256((senha + SALT).encode()).hexdigest()
+db = APSDatabase(DB_FILE)
+conexoes_ativas = {} # {username: socket}
+lock = threading.Lock()
+
+def broadcast_lista_usuarios():
+    """Envia a lista atualizada de usuários para todos os clientes conectados."""
+    with lock:
+        for username, sock in conexoes_ativas.items():
+            try:
+                # Pegar ID do destinatário para listar os outros
+                uid = db.get_user_id(username)
+                lista = db.get_todos_usuarios(uid)
+                protocol_send(sock, {"acao": "LISTA_USUARIOS", "dados": lista})
+            except:
+                pass
 
 def protocol_send(sock, data):
     try:
@@ -126,110 +134,111 @@ def protocol_send(sock, data):
     except:
         pass
 
-def protocol_recv(sock, buffer):
+def protocol_recv(sock):
+    buffer = b""
     try:
-        while "\n" not in buffer:
-            chunk = sock.recv(4096).decode('utf-8')
-            if not chunk: return None, buffer
+        while True:
+            chunk = sock.recv(1024)
+            if not chunk: return None
             buffer += chunk
-        line, rest = buffer.split("\n", 1)
-        return json.loads(line), rest
+            if b"\n" in buffer:
+                line, _ = buffer.split(b"\n", 1)
+                return json.loads(line.decode('utf-8'))
     except:
-        return None, buffer
+        return None
 
-def handle_cliente(conn_sock, addr):
-    buffer = ""
-    current_user = None
+def gerenciar_cliente(sock, addr):
     user_id = None
-
+    username = None
+    
     try:
-        while not current_user:
-            req, buffer = protocol_recv(conn_sock, buffer)
+        # Loop de Autenticação
+        while not user_id:
+            req = protocol_recv(sock)
             if not req: return
 
-            tipo = req.get("tipo")
-            user = req.get("usuario", "").strip()
-            senha = req.get("senha", "").strip()
-            s_hash = hash_senha(senha)
+            acao = req.get("acao")
+            user = req.get("username", "").strip()
+            senha = req.get("password", "").strip()
+            
+            if not user or not senha:
+                protocol_send(sock, {"status": "erro", "msg": "Dados incompletos"})
+                continue
 
-            if tipo == "CADASTRO":
-                if db.cadastrar_usuario(user, s_hash):
-                    user_id = db.login_usuario(user, s_hash)
-                    current_user = user
-                    protocol_send(conn_sock, {"status": "sucesso"})
+            s_hash = hashlib.sha256((senha + SALT_KEY).encode()).hexdigest()
+
+            if acao == "CADASTRO":
+                if db.criar_usuario(user, s_hash):
+                    user_id = db.autenticar(user, s_hash)
+                    username = user
+                    protocol_send(sock, {"status": "sucesso"})
                 else:
-                    protocol_send(conn_sock, {"status": "erro", "msg": "Usuário já existe."})
-            elif tipo == "LOGIN":
-                uid = db.login_usuario(user, s_hash)
+                    protocol_send(sock, {"status": "erro", "msg": "Usuário já existe"})
+            elif acao == "LOGIN":
+                uid = db.autenticar(user, s_hash)
                 if uid:
                     user_id = uid
-                    current_user = user
-                    protocol_send(conn_sock, {"status": "sucesso"})
+                    username = user
+                    protocol_send(sock, {"status": "sucesso"})
                 else:
-                    protocol_send(conn_sock, {"status": "erro", "msg": "Credenciais inválidas."})
+                    protocol_send(sock, {"status": "erro", "msg": "Credenciais incorretas"})
 
-        with lock_clientes:
-            clientes_online[current_user] = (conn_sock, user_id)
+        with lock:
+            conexoes_ativas[username] = sock
         
-        # Notificar todos sobre novo usuário online
-        broadcast_status()
+        print(f"[+] {username} entrou.")
+        broadcast_lista_usuarios()
 
+        # Loop de Mensagens
         while True:
-            req, buffer = protocol_recv(conn_sock, buffer)
+            req = protocol_recv(sock)
             if not req: break
 
-            cmd = req.get("tipo")
-
-            if cmd == "MSG":
-                dest_nome = req.get("para")
-                msg_txt = req.get("conteudo")
-                dest_id = db.buscar_usuario_por_nome(dest_nome)
+            acao = req.get("acao")
+            
+            if acao == "ENVIAR_MSG":
+                para = req.get("para")
+                texto = req.get("texto")
+                para_id = db.get_user_id(para)
                 
-                if dest_id:
-                    db.salvar_mensagem(user_id, dest_id, msg_txt)
-                    with lock_clientes:
-                        if dest_nome in clientes_online:
-                            protocol_send(clientes_online[dest_nome][0], {
-                                "tipo": "MSG", "de": current_user, "conteudo": msg_txt,
-                                "ts": datetime.now().strftime("%H:%M")
+                if para_id:
+                    db.salvar_msg(user_id, para_id, texto)
+                    with lock:
+                        if para in conexoes_ativas:
+                            protocol_send(conexoes_ativas[para], {
+                                "acao": "NOVA_MSG",
+                                "de": username,
+                                "texto": texto
                             })
-                            protocol_send(conn_sock, {"tipo": "CONFIRM", "para": dest_nome})
+            
+            elif acao == "PEDIR_HISTORICO":
+                com = req.get("com")
+                com_id = db.get_user_id(com)
+                if com_id:
+                    hist = db.get_historico(user_id, com_id)
+                    protocol_send(sock, {"acao": "HISTORICO", "com": com, "dados": hist})
 
-            elif cmd == "HISTORICO":
-                dest_nome = req.get("com")
-                dest_id = db.buscar_usuario_por_nome(dest_nome)
-                if dest_id:
-                    hist = db.recuperar_historico(user_id, dest_id)
-                    protocol_send(conn_sock, {"tipo": "HISTORICO", "com": dest_nome, "mensagens": hist})
-
-            elif cmd == "LISTAR_USUARIOS":
-                users = db.listar_usuarios(user_id)
-                protocol_send(conn_sock, {"tipo": "LISTA_USUARIOS", "usuarios": users})
-
+    except Exception as e:
+        print(f"[!] Erro com {username}: {e}")
     finally:
-        if current_user:
-            with lock_clientes:
-                clientes_online.pop(current_user, None)
-            db.logout_usuario(user_id)
-            broadcast_status()
-        conn_sock.close()
+        if user_id:
+            db.deslogar(user_id)
+            with lock:
+                conexoes_ativas.pop(username, None)
+            print(f"[-] {username} saiu.")
+            broadcast_lista_usuarios()
+        sock.close()
 
-def broadcast_status():
-    """Avisa todos os clientes para atualizarem a lista de usuários."""
-    with lock_clientes:
-        for sock, _ in clientes_online.values():
-            protocol_send(sock, {"tipo": "UPDATE_USERS"})
-
-def main():
+def iniciar_servidor():
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((HOST, PORT))
-    server.listen(10)
-    print(f"💎 Servidor Profissional em {HOST}:{PORT}")
+    server.listen(100)
+    print(f"--- Servidor APS Ativo em {HOST}:{PORT} ---")
 
     while True:
         sock, addr = server.accept()
-        threading.Thread(target=handle_cliente, args=(sock, addr), daemon=True).start()
+        threading.Thread(target=gerenciar_cliente, args=(sock, addr), daemon=True).start()
 
 if __name__ == "__main__":
-    main()
+    iniciar_servidor()
