@@ -69,4 +69,4 @@ pip install customtkinter bcrypt cryptography
 - `mensagens.db`: Banco de dados relacional (criado na primeira execução).
 
 ---
-*Desenvolvido para ser liso, seguro e impressionante.*
+*Desenvolvido para ser liso liso do bino do fino, seguro e impressionante.*
