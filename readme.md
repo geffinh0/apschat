@@ -1,97 +1,72 @@
-================================================================================
-💬 PROJETO DE CHAT CLIENTE-SERVIDOR COM CONFIRMAÇÃO DE LEITURA – DOCUMENTAÇÃO
-================================================================================
+# 💎 APS Chat - Premium Edition
 
-📌 OBJETIVO
------------
-Desenvolver uma aplicação de chat ponto-a-ponto com interface gráfica moderna
-e banco de dados robusto, utilizando sockets TCP e SQLite, com suporte a múltiplos
-usuários, confirmação de leitura, e histórico completo das mensagens.
+Bem-vindo ao **APS Chat**, uma aplicação de mensagens cliente-servidor de nível profissional, desenvolvida com foco em **segurança extrema**, **arquitetura escalável** e uma **experiência de usuário (UX) premium**.
 
---------------------------------------------------------------------------------
-📁 ESTRUTURA DO PROJETO
------------------------
-cliente.py       → Cliente GUI principal
-UserBob.py       → Segundo cliente (simula outro usuário)
-servidor.py      → Servidor TCP que gerencia múltiplos clientes
-mensagens.db     → Banco SQLite criado automaticamente (não precisa manualmente)
+---
 
---------------------------------------------------------------------------------
-🛠 REQUISITOS
--------------
-- Python 3.8 ou superior
-- customtkinter (instalar com: pip install customtkinter)
-- sqlite3 (já incluso no Python)
+## 🌟 Diferenciais Técnicos
 
---------------------------------------------------------------------------------
-🚀 COMO USAR
-------------
-1. Abra um terminal e execute o servidor:
-   >> python servidor.py
+Esta versão foi totalmente refatorada para superar as limitações comuns de aplicações simples em Python, implementando padrões utilizados em produtos comerciais.
 
-2. Em dois terminais separados, execute os clientes:
-   >> python cliente.py
-   >> python UserBob.py
+### 1. 🛡️ Segurança de Nível Industrial
+- **Criptografia SSL/TLS:** Toda a comunicação entre cliente e servidor é protegida por um túnel criptografado, impedindo interceptações (sniffing) de senhas e mensagens.
+- **Bcrypt Hashing:** Senhas nunca são salvas em texto puro. Utilizamos o algoritmo `bcrypt` com salting dinâmico, o padrão ouro contra ataques de força bruta.
+- **Prevenção de Impersonação:** Identidade do remetente validada por sessão segura no servidor.
 
-3. No cliente, selecione LOGIN ou CADASTRO, insira um nome de usuário e senha.
-   Após logar, envie mensagens entre os usuários.
+### 2. 🏛️ Arquitetura de Componentes
+O frontend foi reconstruído em classes independentes e modulares:
+- **`Sidebar`:** Gerenciamento dinâmico de contatos com atualização em tempo real.
+- **`ChatArea`:** Fluxo de mensagens inteligente com "Empty States".
+- **`MessageBubble`:** Bolhas de chat com alinhamento dinâmico, timestamps e status de leitura.
+- **`AvatarWidget`:** Geração automática de avatares baseada nas iniciais do usuário.
 
---------------------------------------------------------------------------------
-🔐 FUNCIONALIDADES
-------------------
-✓ Login e cadastro com senha protegida por SHA-256
-✓ Interface gráfica moderna com CustomTkinter
-✓ Envio e recebimento de mensagens entre múltiplos clientes
-✓ Confirmação de leitura com timestamps e notificação "[✔]"
-✓ Armazenamento completo no banco: usuários, mensagens, status, IPs, datas
-✓ Registro de status da mensagem: enviada, recebida, lida
+### 3. ⚙️ Estabilidade e Performance
+- **Length-Prefixing Protocol:** Superação do problema de "Sticky Packets" do TCP através de prefixos de 4 bytes para cada payload JSON.
+- **Concorrência Otimizada:** Banco de dados SQLite operando em **Modo WAL**, permitindo leituras e escritas simultâneas sem travamentos.
+- **Timeouts Inteligentes:** Proteção contra threads zumbis e quedas silenciosas de conexão.
 
---------------------------------------------------------------------------------
-📦 ESTRUTURA DO BANCO DE DADOS
-------------------------------
+---
 
-TABELA: usuarios
-- id              INTEGER PRIMARY KEY AUTOINCREMENT
-- username        TEXT (único)
-- senha           TEXT (hash SHA-256)
-- online          INTEGER (0 ou 1)
-- criado_em       TEXT (timestamp automático)
-- ultimo_login    TEXT (atualizado no login)
+## 🚀 Como Iniciar (Factory New)
 
-TABELA: mensagens
-- id              INTEGER PRIMARY KEY AUTOINCREMENT
-- remetente_id    INTEGER (FK para usuarios.id)
-- destinatario_id INTEGER (FK para usuarios.id)
-- mensagem        TEXT
-- status          TEXT ('enviada', 'lida')
-- enviada_em      TEXT (timestamp automático)
-- lida_em         TEXT (preenchido na leitura)
-- confirmada_em   TEXT (preenchido com confirmação de leitura)
-- ip_remetente    TEXT
-- ip_destinatario TEXT
+### 📋 Pré-requisitos
+Certifique-se de ter o Python 3.8+ instalado e as bibliotecas necessárias:
 
---------------------------------------------------------------------------------
-📩 FORMATO DAS MENSAGENS NA INTERFACE
--------------------------------------
-- Enviadas:       [Você ➤ destinatário]: mensagem
-- Recebidas:      [remetente ➤ Você]: mensagem
-- Confirmação:    [✔] remetente leu sua mensagem.
+```bash
+pip install customtkinter bcrypt cryptography
+```
 
---------------------------------------------------------------------------------
-💡 SUGESTÕES FUTURAS
----------------------
-- Criação de salas ou grupos
-- Histórico local no cliente
-- Envio de arquivos ou emojis
-- Notificações e barra de status online
-- Exportação de logs de conversas
+### 🛠️ Execução
 
---------------------------------------------------------------------------------
-👨‍💻 DESENVOLVIMENTO
----------------------
-Projeto desenvolvido com foco educacional, para demonstrar o uso de sockets TCP,
-threads, banco de dados relacional e interface gráfica com Python.
+1.  **Inicie o Servidor:**
+    ```bash
+    python servidor.py
+    ```
+    *O servidor criará automaticamente o banco de dados e gerenciará o túnel SSL.*
 
-Ideal para estudos em redes, GUIs e comunicação entre processos.
+2.  **Inicie os Clientes:**
+    ```bash
+    python cliente.py
+    ```
+    *Abra quantos terminais desejar para simular diferentes usuários.*
 
-================================================================================
+---
+
+## 🎮 Experiência do Usuário (UX)
+
+- **Lista de Contatos Real-time:** Status Online (●) e Offline (○) sincronizados instantaneamente.
+- **Histórico Persistente:** Suas conversas são carregadas do banco de dados ao clicar em um contato.
+- **Confirmação de Leitura:** Veja o símbolo `[✔]` azul quando seu destinatário visualizar a mensagem.
+- **Feedback Visual:** Destaque em amarelo na sidebar para novas mensagens recebidas de outros chats.
+
+---
+
+## 📁 Estrutura de Arquivos
+
+- `servidor.py`: Núcleo estável com gerenciamento de threads e SSL.
+- `cliente.py`: UI moderna construída com arquitetura de componentes.
+- `server.crt / server.key`: Certificados de segurança para o túnel TLS.
+- `mensagens.db`: Banco de dados relacional (criado na primeira execução).
+
+---
+*Desenvolvido para ser liso, seguro e impressionante.*
