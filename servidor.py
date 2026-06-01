@@ -251,6 +251,12 @@ def gerenciar_cliente(sock, addr):
                             "texto": texto
                         })
             
+            elif acao == "PEDIR_LISTA":
+                # Ponto de sincronização manual para o cliente
+                todos_usuarios = db.get_todos_usuarios()
+                lista_filtrada = [u for u in todos_usuarios if u['username'] != username]
+                protocol_send(sock, {"acao": "LISTA_USUARIOS", "dados": lista_filtrada})
+
             elif acao == "PEDIR_HISTORICO":
                 com = req.get("com")
                 com_id = db.get_user_id(com)

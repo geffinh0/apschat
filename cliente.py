@@ -335,6 +335,9 @@ class ClienteChat(ctk.CTk):
         self.chat_area = ChatArea(self, self.enviar_msg)
         self.chat_area.grid(row=0, column=1, sticky="nsew")
 
+        # Ponto de correção: Pedir lista explicitamente ao entrar
+        self.send_json({"acao": "PEDIR_LISTA"})
+        
         threading.Thread(target=self.loop_recepcao, daemon=True).start()
 
     def selecionar_contato(self, nome):
@@ -346,10 +349,6 @@ class ClienteChat(ctk.CTk):
         # Atualiza seleção na sidebar
         for n, btn in self.sidebar.contact_widgets.items():
             btn.set_selected(n == nome)
-
-    def enviar_msg(self):
-        # Chamado via callback da ChatArea
-        pass # A lógica está no enviar_msg da ChatArea que chama self.on_send
 
     def enviar_msg(self, texto):
         if self.destinatario:
