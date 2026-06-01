@@ -1,27 +1,30 @@
-# 💎 APS CHAT PREMIUM - Manual do Usuário
+# 💎 APS CHAT PREMIUM - Edição Arquitetura
 
-Esta é a versão definitiva do APS Chat: um sistema profissional, seguro e com experiência de usuário (UX) de alto nível.
+Esta é a versão definitiva e componentizada do APS Chat: um sistema profissional, seguro e com experiência de usuário (UX) inspirada em produtos comerciais.
 
-## 🌟 O que há de novo?
+## 🌟 O que há de novo (Refatoração Pro)?
 
-- **Sidebar de Contatos:** Esqueça digitar o nome do destinatário. Agora você tem uma lista de contatos em tempo real.
-- **Histórico Persistente:** Suas conversas não somem ao fechar o app. O histórico é carregado automaticamente ao selecionar um contato.
-- **Interface Estilo Bolhas:** Suas mensagens aparecem à direita e as recebidas à esquerda, facilitando a leitura.
-- **Protocolo de Alta Performance:** Comunicação JSON otimizada com buffers de 4096 bytes.
-- **Notificações Inteligentes:** Usuários que te enviam mensagens ficam destacados em amarelo na lista.
+- **Arquitetura de Componentes:** Código modular com widgets independentes (`Sidebar`, `ChatArea`, `MessageBubble`).
+- **UX de Alto Nível:**
+    - **Avatares Dinâmicos:** Iniciais do usuário em círculos coloridos gerados automaticamente.
+    - **Bolhas de Chat Reais:** Alinhamento dinâmico, timestamps (HH:MM) e checkmarks de leitura (`✔`).
+    - **Hover & Selection:** Feedback visual imediato ao interagir com a lista de contatos.
+    - **Empty State:** Interface limpa e informativa quando nenhum chat está selecionado.
+- **Estado Desacoplado:** A interface reage ao estado do servidor sem travar a thread principal.
+- **Segurança Máxima:** Comunicação 100% criptografada via **SSL/TLS** e senhas em **Bcrypt**.
 
 ## 🛠️ Como Iniciar
 
 ### 1. Requisitos
 ```bash
-pip install customtkinter
+pip install customtkinter bcrypt cryptography
 ```
 
 ### 2. Rodar o Servidor
 ```bash
 python servidor.py
 ```
-*O servidor gerencia múltiplos clientes, histórico e status online.*
+*O servidor gerencia múltiplos clientes, histórico, SSL e status online.*
 
 ### 3. Rodar os Clientes
 Abra dois ou mais terminais e execute:
@@ -29,18 +32,17 @@ Abra dois ou mais terminais e execute:
 python cliente.py
 ```
 
-## 🎮 Como Usar
+## 🎮 Funcionalidades Principais
 
-1.  **Login/Cadastro:** Crie uma conta ou entre com uma existente.
-2.  **Selecionar Contato:** Clique em um nome na barra lateral (sidebar).
-3.  **Conversar:** O histórico carregará instantaneamente. Digite sua mensagem e aperte `Enter` ou clique no botão `➤`.
-4.  **Status Online:** O círculo preenchido (●) indica usuários online agora.
+1.  **Sidebar Inteligente:** Lista contatos online (●) e offline (○) com atualização em tempo real.
+2.  **Confirmação de Leitura:** Veja o `✔` azul quando seu destinatário abrir a conversa.
+3.  **Histórico Automático:** Ao selecionar um contato, as mensagens passadas são carregadas com o alinhamento correto.
+4.  **Resiliência:** Se o servidor cair, o app volta para o login com um aviso claro, sem "congelar".
 
-## 📁 Estrutura Técnica
-
-- `servidor.py`: Gerenciador de banco de dados SQLite, threads e protocolo JSON.
-- `cliente.py`: UI avançada com CustomTkinter, sistema de estados e threads de recepção.
-- `mensagens.db`: Banco de dados relacional (gerado automaticamente).
+## 📁 Estrutura do Projeto
+- `servidor.py`: Backend robusto com SQLite (WAL mode) e SSL.
+- `cliente.py`: Frontend moderno componentizado.
+- `server.crt / server.key`: Certificados para túnel TLS.
 
 ---
-*Projeto finalizado para ser liso, robusto e profissional.*
+*Projeto finalizado com padrões de engenharia de software e foco total na estabilidade.*
